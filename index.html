@@ -717,6 +717,20 @@
         </div>
         <div class="panel-body no-pad" id="horarios-lista"></div>
       </div>
+      <div class="panel" id="periodo-bloqueios-panel">
+        <div class="panel-head"><div><h3>Selecionar período</h3><p class="muted">Clique no primeiro dia e arraste até o último dia desejado.</p></div>
+          <div class="toolbar"><button class="btn btn-ghost" type="button" id="bl-mes-anterior">‹</button><strong id="bl-mes-label"></strong><button class="btn btn-ghost" type="button" id="bl-mes-proximo">›</button></div>
+        </div>
+        <div class="panel-body">
+          <div id="bl-calendario" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;touch-action:pan-y;user-select:none;"></div>
+          <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0;color:var(--muted);font-size:12px;"><span>🟥 Período selecionado</span><span>● Dia já indisponível</span></div>
+          <div style="display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px;">
+            <div><strong id="bl-periodo-resumo">Selecione um período no calendário</strong><p class="muted" id="bl-periodo-detalhe" style="margin:4px 0 0;">Você pode selecionar qualquer sequência de dias.</p></div>
+            <div class="toolbar"><button class="btn btn-ghost" type="button" id="bl-limpar-selecao">Limpar seleção</button><button class="btn btn-ghost" type="button" id="bl-liberar-periodo">Liberar período</button><button class="btn btn-gold" type="button" id="bl-bloquear-periodo">Indisponibilizar período</button></div>
+          </div>
+          <p class="muted" id="bl-periodo-status" aria-live="polite"></p>
+        </div>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <h3>Disponibilidade por dia</h3>
@@ -1173,6 +1187,7 @@ function startListeners(){
     BLOQUEIOS = doc.exists ? (doc.data().dias || {}) : {};
     renderBloqueios();
     renderCalendar();
+    renderCalendarioBloqueios();
     atualizarSlotsAgendamento();
   }, err=>console.error('bloqueios', err)));
 }
@@ -1940,6 +1955,61 @@ function verBloqueio(iso){
   renderBloqueioDia();
   document.getElementById('bl-data').scrollIntoView({behavior:'smooth', block:'center'});
 }
+
+/* ---- Bloqueio e liberação em lote por período ---- */
+let BL_MES = new Date();
+BL_MES = new Date(BL_MES.getFullYear(), BL_MES.getMonth(), 1);
+let BL_SELECAO_INICIO = '', BL_SELECAO_FIM = '', BL_ARRASTANDO = false;
+function dataDeISO(iso){const [y,m,d]=iso.split('-').map(Number);return new Date(y,m-1,d);}
+function diasEntreSelecao(){
+  if(!BL_SELECAO_INICIO||!BL_SELECAO_FIM)return [];
+  const a=dataDeISO(BL_SELECAO_INICIO),b=dataDeISO(BL_SELECAO_FIM),ini=a<=b?a:b,fim=a<=b?b:a,out=[];
+  for(let d=new Date(ini);d<=fim;d.setDate(d.getDate()+1))out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
+  return out;
+}
+function renderCalendarioBloqueios(){
+  const box=document.getElementById('bl-calendario');if(!box)return;
+  const y=BL_MES.getFullYear(),m=BL_MES.getMonth();
+  document.getElementById('bl-mes-label').textContent=BL_MES.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  let html=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div style="text-align:center;font-size:12px;font-weight:700;color:var(--muted);padding:5px 0;">'+n+'</div>').join('');
+  const primeiro=new Date(y,m,1).getDay(),total=new Date(y,m+1,0).getDate();
+  for(let i=0;i<primeiro;i++)html+='<div></div>';
+  const selecionados=diasEntreSelecao();
+  for(let d=1;d<=total;d++){
+    const iso=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'),sel=selecionados.includes(iso),bloq=!!(BLOQUEIOS[iso]&&BLOQUEIOS[iso].diaTodo);
+    html+='<button type="button" data-date="'+iso+'" style="min-height:42px;border:1px solid '+(sel?'var(--gold)':'var(--line)')+';border-radius:9px;background:'+(sel?'var(--gold)':(bloq?'var(--surface-2)':'transparent'))+';color:'+(sel?'#111':'var(--text)')+';font-weight:'+(sel?'800':'600')+';position:relative;cursor:pointer;">'+d+(bloq?'<span style="position:absolute;right:5px;top:2px;font-size:9px;">●</span>':'')+'</button>';
+  }
+  box.innerHTML=html;
+  const dias=diasEntreSelecao();
+  document.getElementById('bl-periodo-resumo').textContent=dias.length?dias.length+' '+(dias.length===1?'dia selecionado':'dias selecionados'):'Selecione um período no calendário';
+  document.getElementById('bl-periodo-detalhe').textContent=dias.length?fmtDateBRLong(dias[0])+' até '+fmtDateBRLong(dias[dias.length-1]):'Clique e arraste pelos dias que deseja bloquear ou liberar.';
+}
+function finalizarSelecaoCalendario(){if(BL_ARRASTANDO){BL_ARRASTANDO=false;renderCalendarioBloqueios();}}
+document.getElementById('bl-calendario').addEventListener('pointerdown',e=>{
+  const dia=e.target.closest('[data-date]');if(!dia)return;
+  BL_ARRASTANDO=true;BL_SELECAO_INICIO=dia.dataset.date;BL_SELECAO_FIM=dia.dataset.date;renderCalendarioBloqueios();
+});
+document.addEventListener('pointermove',e=>{
+  if(!BL_ARRASTANDO)return;
+  const el=document.elementFromPoint(e.clientX,e.clientY),dia=el&&el.closest?el.closest('#bl-calendario [data-date]'):null;
+  if(dia&&dia.dataset.date!==BL_SELECAO_FIM){BL_SELECAO_FIM=dia.dataset.date;renderCalendarioBloqueios();}
+});
+document.addEventListener('pointerup',finalizarSelecaoCalendario);
+document.getElementById('bl-mes-anterior').addEventListener('click',()=>{BL_MES=new Date(BL_MES.getFullYear(),BL_MES.getMonth()-1,1);renderCalendarioBloqueios();});
+document.getElementById('bl-mes-proximo').addEventListener('click',()=>{BL_MES=new Date(BL_MES.getFullYear(),BL_MES.getMonth()+1,1);renderCalendarioBloqueios();});
+document.getElementById('bl-limpar-selecao').addEventListener('click',()=>{BL_SELECAO_INICIO='';BL_SELECAO_FIM='';renderCalendarioBloqueios();});
+document.getElementById('bl-bloquear-periodo').addEventListener('click',async()=>{
+  const dias=diasEntreSelecao();if(!dias.length){alert('Selecione os dias que deseja indisponibilizar.');return;}
+  if(!confirm('Indisponibilizar '+dias.length+' '+(dias.length===1?'dia':'dias')+' selecionado(s)?'))return;
+  dias.forEach(iso=>{const b=bloqueioDoDia(iso);BLOQUEIOS[iso]={diaTodo:true,horarios:b.horarios};});
+  await salvarBloqueios();renderBloqueios();renderCalendarioBloqueios();document.getElementById('bl-periodo-status').textContent='Período indisponibilizado com sucesso.';
+});
+document.getElementById('bl-liberar-periodo').addEventListener('click',async()=>{
+  const dias=diasEntreSelecao();if(!dias.length){alert('Selecione os dias que deseja liberar.');return;}
+  if(!confirm('Liberar as restrições de '+dias.length+' '+(dias.length===1?'dia':'dias')+' selecionado(s)? Isso também remove bloqueios de horários individuais nesses dias.'))return;
+  dias.forEach(iso=>delete BLOQUEIOS[iso]);
+  await salvarBloqueios();renderBloqueios();renderCalendarioBloqueios();document.getElementById('bl-periodo-status').textContent='Período liberado com sucesso.';
+});
 async function removerBloqueio(iso){
   if(!confirm('Remover as restrições desse dia?')) return;
   delete BLOQUEIOS[iso];
@@ -1973,6 +2043,7 @@ document.getElementById('bl-slots').addEventListener('click', async e=>{
 
 renderHorarios();
 renderCalendar();
+renderCalendarioBloqueios();
 </script>
 </body>
 </html>
