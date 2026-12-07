@@ -760,7 +760,10 @@
           </div>
           <div class="field full">
             <label for="ag-servico">Serviço</label>
-            <input type="text" id="ag-servico" required placeholder="Ex: Limpeza de pele">
+            <select id="ag-servico" required>
+              <option value="">Carregando serviços...</option>
+            </select>
+            <input type="text" id="ag-servico-personalizado" class="hidden" placeholder="Digite o serviço" aria-label="Serviço personalizado">
           </div>
           <div class="field">
             <label for="ag-data">Data</label>
@@ -1142,6 +1145,7 @@ function startListeners(){
     }
     SERVICOS=snap.docs.map(d=>({id:d.id,...d.data()}));
     renderServicos();
+    atualizarOpcoesServicosAgendamento();
   },err=>{console.error('servicos',err);alert('Erro ao carregar os serviços: '+err.message);}));
 
   unsubscribers.push(uCol('financeiro').orderBy('data','desc').onSnapshot(snap=>{
@@ -1316,6 +1320,8 @@ function renderCalendar(){
 
 document.getElementById('btn-novo-agendamento').addEventListener('click', ()=>{
   document.getElementById('form-agendamento').reset();
+  atualizarOpcoesServicosAgendamento();
+  document.getElementById('ag-servico-personalizado').value='';
   document.getElementById('ag-id').value='';
   document.getElementById('ag-data').value = selectedDate || todayISO();
   document.getElementById('modal-agendamento-title').textContent = 'Novo agendamento';
@@ -1335,6 +1341,34 @@ function atualizarPreviewTotal(){
   document.getElementById('ag-total-preview').textContent = brl(total);
 }
 document.getElementById('ag-valor').addEventListener('input', atualizarPreviewTotal);
+
+function atualizarOpcoesServicosAgendamento(servicoAtual=''){
+  const select=document.getElementById('ag-servico');
+  if(!select) return;
+  const ativos=SERVICOS.filter(s=>s.ativo!==false).sort((a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR'));
+  const atual=String(servicoAtual||select.value||'');
+  select.innerHTML='<option value="">Selecione um serviço</option>'+
+    ativos.map(s=>'<option value="'+escapeHtml(s.nome)+'">'+escapeHtml(s.nome)+'</option>').join('')+
+    '<option value="__personalizado__">Outro serviço (digitar manualmente)</option>';
+  if(atual && !ativos.some(s=>s.nome===atual)){
+    const opt=document.createElement('option');
+    opt.value=atual; opt.textContent=atual; select.insertBefore(opt,select.querySelector('option[value="__personalizado__"]'));
+  }
+  if(atual) select.value=atual;
+  const personalizado=document.getElementById('ag-servico-personalizado');
+  personalizado.classList.toggle('hidden',select.value!=='__personalizado__');
+  personalizado.required=select.value==='__personalizado__';
+  if(select.value==='__personalizado__' && atual!=='__personalizado__') personalizado.value=atual;
+}
+document.getElementById('ag-servico').addEventListener('change',()=>{
+  const select=document.getElementById('ag-servico');
+  const personalizado=document.getElementById('ag-servico-personalizado');
+  const item=SERVICOS.find(s=>s.nome===select.value);
+  personalizado.classList.toggle('hidden',select.value!=='__personalizado__');
+  personalizado.required=select.value==='__personalizado__';
+  if(select.value==='__personalizado__'){personalizado.value='';personalizado.focus();}
+  else if(item){document.getElementById('ag-valor').value=Number(item.preco)||0;atualizarPreviewTotal();}
+});
 document.getElementById('ag-local').addEventListener('change', atualizarPreviewTotal);
 
 document.getElementById('form-agendamento').addEventListener('submit', async (e)=>{
@@ -1343,7 +1377,7 @@ document.getElementById('form-agendamento').addEventListener('submit', async (e)
   const {valor, local, taxa, total} = calcularTotalAgendamento();
   const data = {
     cliente: document.getElementById('ag-cliente').value.trim(),
-    servico: document.getElementById('ag-servico').value.trim(),
+    servico: document.getElementById('ag-servico').value==='__personalizado__' ? document.getElementById('ag-servico-personalizado').value.trim() : document.getElementById('ag-servico').value.trim(),
     data: document.getElementById('ag-data').value,
     hora: document.getElementById('ag-hora').value,
     local: local,
@@ -1448,7 +1482,8 @@ function editarAgendamento(id){
   if(!a) return;
   document.getElementById('ag-id').value = a.id;
   document.getElementById('ag-cliente').value = a.cliente||'';
-  document.getElementById('ag-servico').value = a.servico||'';
+  atualizarOpcoesServicosAgendamento(a.servico||'');
+  document.getElementById('ag-servico-personalizado').value = a.servico||'';
   document.getElementById('ag-data').value = a.data||'';
   document.getElementById('ag-hora').value = a.hora||'';
   document.getElementById('ag-local').value = a.local||'salao';
